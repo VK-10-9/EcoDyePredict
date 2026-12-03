@@ -1,83 +1,47 @@
-import json, os, pathlib
+"""EcoDyePredict Streamlit web application."""
+
+import json
+import os
+import pathlib
+
 import joblib
 import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
-import streamlit as st
 import psutil
+import streamlit as st
 
-ROOT = pathlib.Path(__file__).resolve().parent
-MODELS_ROOT = ROOT / os.environ.get("ECODYE_MODELS", "models")
+from src.config import DYE_INFO, FEATURE_LABELS, MODELS_DIR, PROCESSED_DIR, ROOT
+
+MODELS_ROOT = ROOT / os.environ.get("ECODYE_MODELS", MODELS_DIR.name)
 REGISTRY_FILE = MODELS_ROOT / "dye_registry.json"
-
-LABELS = {
-    "pH": "pH",
-    "dosage_g_L": "PSH dosage (g/L)",
-    "conc_mg_L": "Initial dye concentration (mg/L)",
-    "time_min": "Contact time (min)",
-    "temp_C": "Temperature (°C)"
-}
-
-DYE_INFO = {
-    "methylene blue": {
-        "class": "Cationic (Basic)",
-        "optimal_pH": "High pH (7 - 10)",
-        "mechanism": "Deprotonation of PSH functional groups (hydroxyl & carboxyl) creates negative surface charge, strongly attracting cationic MB+ ions.",
-        "papers": ["Aniagor et al. (2024), Waste Management Bulletin", "Küçük (2024), Bitlis Eren Univ. J. Sci."]
-    },
-    "erythrosine b": {
-        "class": "Anionic (Acidic/Xanthene)",
-        "optimal_pH": "Low to Neutral pH (4 - 5.6)",
-        "mechanism": "At acidic pH, surface functional groups on PSH protonate, attracting negatively charged Erythrosine B sulfonate/phenolate groups.",
-        "papers": ["Apostol, Ghinea, Alves & Gavrilescu (2016), Desalination & Water Treatment"]
-    },
-    "basic red 46": {
-        "class": "Cationic (Azo)",
-        "optimal_pH": "pH 6.0",
-        "mechanism": "Electrostatic attraction between cationic azo group and ionized surface active sites of pumpkin seed husks.",
-        "papers": ["Kowalkowska & Jóźwiak (2019), Desalination & Water Treatment"]
-    },
-    "basic violet 10": {
-        "class": "Cationic (Rhodamine B)",
-        "optimal_pH": "pH 3.0",
-        "mechanism": "Sorption favored at moderate acidity through hydrogen bonding and pi-pi stacking with aromatic lignin structures.",
-        "papers": ["Kowalkowska & Jóźwiak (2019), Desalination & Water Treatment"]
-    },
-    "reactive black 5": {
-        "class": "Anionic (Reactive Diazo)",
-        "optimal_pH": "Acidic pH (2 - 3)",
-        "mechanism": "Strong protonation of adsorbent amine/hydroxyl groups at pH 2-3 allows electrostatic binding of anionic sulfonate groups.",
-        "papers": ["Kowalkowska & Jóźwiak (2019), Desalination & Water Treatment"]
-    },
-    "reactive yellow 84": {
-        "class": "Anionic (Reactive Azo)",
-        "optimal_pH": "Acidic pH (2 - 3)",
-        "mechanism": "Electrostatic attraction between protonated PSH surface hydroxyl sites and anionic sulfonic groups of RY84 dye.",
-        "papers": ["Kowalkowska & Jóźwiak (2019), Desalination & Water Treatment"]
-    }
-}
 
 st.set_page_config(page_title="EcoDyePredict · Pumpkin Seed Husk", page_icon="🌱", layout="wide")
 
-# Sidebar: System Health & Dye Selection
+
+@st.cache_resource
+def load_dye_model(folder_path: str):
+    """Load the cached joblib estimator and metrics JSON for a selected dye."""
+    folder = pathlib.Path(folder_path)
+    model_file = folder / "best_model.joblib"
+    metrics_file = folder / "metrics.json"
+    if not model_file.exists():
+        model_file = MODELS_ROOT / "best_model.joblib"
+        metrics_file = MODELS_ROOT / "metrics.json"
+    return joblib.load(model_file), json.loads(metrics_file.read_text())
+
+
+def predict_removal(model, feature_order: list[str], vals: dict[str, float]) -> float:
+    """Predict dye removal (%) clamped to physical bounds [0, 100]."""
+    pred = float(model.predict(pd.DataFrame([vals], columns=feature_order))[0])
+    return min(max(pred, 0.0), 100.0)
+
+
+# Sidebar: Dye selection & model metadata
 with st.sidebar:
-    st.header("🖥️ System Health Monitor")
-    
-    # Live PC Health
-    mem = psutil.virtual_memory()
-    cpu_pct = psutil.cpu_percent(interval=0.1)
-    avail_gb = mem.available / (1024**3)
-    total_gb = mem.total / (1024**3)
-    
-    st.caption(f"Hardware: **{psutil.cpu_count(logical=True)} CPU Threads** · **{total_gb:.1f} GB RAM**")
-    st.progress(mem.percent / 100.0, text=f"RAM Used: {mem.percent}% ({avail_gb:.2f} GB free of {total_gb:.1f} GB)")
-    st.progress(min(cpu_pct / 100.0, 1.0), text=f"CPU Load: {cpu_pct:.1f}%")
-    
-    st.divider()
     st.header("🧪 Dye & Model Selection")
-    
-    # Load Registry
+
     if REGISTRY_FILE.exists():
         registry = json.loads(REGISTRY_FILE.read_text())
         dye_options = list(registry.keys())
@@ -89,33 +53,43 @@ with st.sidebar:
         "Choose Dye to Model:",
         options=dye_options,
         index=0,
-        format_func=lambda d: d.title()
+        format_func=lambda d: d.title(),
     )
-    
+
     dye_slug = selected_dye.replace(" ", "_")
     dye_model_dir = MODELS_ROOT / dye_slug
     if not dye_model_dir.exists():
         dye_model_dir = MODELS_ROOT
 
-    dye_meta = DYE_INFO.get(selected_dye, {
-        "class": "Biomass Adsorption",
-        "optimal_pH": "Standard",
-        "mechanism": "Surface adsorption onto pumpkin seed husk biomacromolecules.",
-        "papers": ["PSH Literature"]
-    })
-    
+    dye_meta = DYE_INFO.get(
+        selected_dye,
+        {
+            "class": "Biomass Adsorption",
+            "optimal_pH": "Standard",
+            "mechanism": "Surface adsorption onto pumpkin seed husk biomacromolecules.",
+            "notes": "Evaluated across standard operating conditions.",
+        },
+    )
+
     st.info(f"**Dye Class:** {dye_meta['class']}\n\n**Optimal pH:** {dye_meta['optimal_pH']}")
 
+    if selected_dye in registry:
+        reg_entry = registry[selected_dye]
+        st.metric(
+            label="Active Model Performance",
+            value=f"R² = {reg_entry['test_r2']:.3f}",
+            delta=f"{reg_entry['best_model']} · {reg_entry['rows']} rows",
+        )
 
-@st.cache_resource
-def load_dye_model(folder_path):
-    folder = pathlib.Path(folder_path)
-    model_file = folder / "best_model.joblib"
-    metrics_file = folder / "metrics.json"
-    if not model_file.exists():
-        model_file = MODELS_ROOT / "best_model.joblib"
-        metrics_file = MODELS_ROOT / "metrics.json"
-    return joblib.load(model_file), json.loads(metrics_file.read_text())
+    st.divider()
+    with st.expander("🖥️ System Health Monitor", expanded=False):
+        mem = psutil.virtual_memory()
+        cpu_pct = psutil.cpu_percent(interval=0.1)
+        avail_gb = mem.available / (1024**3)
+        total_gb = mem.total / (1024**3)
+        st.caption(f"Hardware: **{psutil.cpu_count(logical=True)} CPU Threads** · **{total_gb:.1f} GB RAM**")
+        st.progress(mem.percent / 100.0, text=f"RAM Used: {mem.percent}% ({avail_gb:.2f} GB free)")
+        st.progress(min(cpu_pct / 100.0, 1.0), text=f"CPU Load: {cpu_pct:.1f}%")
 
 
 if not (MODELS_ROOT / "best_model.joblib").exists():
@@ -127,146 +101,224 @@ model, M = load_dye_model(str(dye_model_dir))
 F = M["features"]
 
 st.title("🌱 EcoDyePredict")
-st.caption(f"Predicting dye removal (%) by **Pumpkin Seed Husk (PSH)** · Active Model Dye: **{selected_dye.upper()}** (Best: {M['best']})")
+st.caption(
+    f"Predicting wastewater dye removal (%) using **Pumpkin Seed Husk (PSH)** · "
+    f"Active Dye: **{selected_dye.upper()}** · Best Algorithm: **{M['best']}**"
+)
 
-if M.get("demo"):
-    st.warning("DEMO MODE: trained on SYNTHETIC data.")
-
-
-def predict(vals):
-    p = float(model.predict(pd.DataFrame([vals], columns=F))[0])
-    return min(max(p, 0.0), 100.0)
-
-
-tab1, tab2, tab3, tab4 = st.tabs(["🎯 Predict & Optimize", "📊 Model Comparison", "🔍 Scientific Insights", "📖 About & References"])
+tab1, tab2, tab3, tab4 = st.tabs(
+    ["🎯 Predict & Optimize", "📊 Model Comparison", "🔍 Scientific Insights", "📖 Dataset & Methodology"]
+)
 
 with tab1:
     st.subheader(f"Screen Adsorption Conditions for {selected_dye.title()}")
     st.markdown(
         f"**Adsorption Mechanism:** {dye_meta['mechanism']}\n\n"
-        "*Slider bounds are clamped strictly to the experimental domain observed in the research dataset to guarantee valid physical predictions.*"
+        "*Slider bounds match the experimental domain observed in the final dataset.*"
     )
-    
+
     cols = st.columns(5)
     vals = {}
-    for c, f in zip(cols, F):
-        lo, hi = M["ranges"][f]
-        with c:
+    for col, feat in zip(cols, F):
+        lo, hi = M["ranges"][feat]
+        with col:
             if lo == hi:
-                st.metric(LABELS[f], f"{lo:g}", help="Fixed condition in this study")
-                vals[f] = lo
+                st.metric(FEATURE_LABELS[feat], f"{lo:g}", help="Fixed condition in this dataset")
+                vals[feat] = float(lo)
             else:
                 step_val = float(max((hi - lo) / 100.0, 0.01))
                 mid_val = float((lo + hi) / 2.0)
-                vals[f] = st.slider(LABELS[f], float(lo), float(hi), mid_val, step=step_val)
-                
-    pred = predict(vals)
-    
+                vals[feat] = st.slider(FEATURE_LABELS[feat], float(lo), float(hi), mid_val, step=step_val)
+
+    pred = predict_removal(model, F, vals)
+
     st.write("")
     m_col1, m_col2 = st.columns([1, 2])
     with m_col1:
         st.metric("Predicted Removal Efficiency", f"{pred:.2f} %")
     with m_col2:
-        st.write("Removal Gauge")
-        st.progress(int(round(pred)))
+        st.write("Removal Efficiency Gauge")
+        st.progress(min(max(pred / 100.0, 0.0), 1.0))
 
     st.divider()
-    st.subheader("Lowest Dosage Reaching Target Removal")
+    st.subheader("Lowest PSH Dosage Reaching Target Removal")
     col_t1, col_t2 = st.columns([1, 2])
     with col_t1:
-        target = st.slider("Target Removal (%)", 10, 99, 85)
-    
-    lo, hi = M["ranges"]["dosage_g_L"]
-    grid = np.linspace(lo, hi, 150)
-    preds = [predict({**vals, "dosage_g_L": float(d)}) for d in grid]
-    ok = [d for d, p in zip(grid, preds) if p >= target]
-    
+        target = st.slider("Target Removal (%)", 10, 95, 70)
+
+    lo_dose, hi_dose = M["ranges"]["dosage_g_L"]
+    dose_grid = np.linspace(lo_dose, hi_dose, 150)
+    dose_preds = [predict_removal(model, F, {**vals, "dosage_g_L": float(d)}) for d in dose_grid]
+    feasible = [(float(d), float(p)) for d, p in zip(dose_grid, dose_preds) if p >= target]
+
     with col_t2:
-        if ok:
-            st.success(f"Optimal operational dosage: **{ok[0]:.2f} g/L** reaches ≥ **{target}%** removal at these conditions.")
+        if feasible:
+            opt_dose, opt_pred = feasible[0]
+            st.success(
+                f"Minimum optimal PSH dosage: **{opt_dose:.2f} g/L** "
+                f"(predicted removal: **{opt_pred:.1f}%**, target ≥ **{target}%**)."
+            )
         else:
-            st.warning(f"No dosage in the tested range ({lo:g} – {hi:g} g/L) achieves {target}% removal under current conditions.")
-            
+            st.warning(
+                f"No dosage in the tested range ({lo_dose:g} – {hi_dose:g} g/L) achieves {target}% removal "
+                f"under current conditions. Try adjusting pH, contact time, or concentration."
+            )
+
     fig_dose = px.line(
-        x=grid, y=preds,
-        labels={"x": LABELS["dosage_g_L"], "y": "Predicted Removal (%)"},
-        title=f"Removal vs. PSH Dosage for {selected_dye.title()}"
+        x=dose_grid,
+        y=dose_preds,
+        labels={"x": FEATURE_LABELS["dosage_g_L"], "y": "Predicted Removal (%)"},
+        title=f"Predicted Removal vs. PSH Dosage for {selected_dye.title()}",
     )
     fig_dose.add_hline(y=target, line_dash="dash", line_color="red", annotation_text=f"Target {target}%")
-    st.plotly_chart(fig_dose, use_container_width=True)
+    if feasible:
+        fig_dose.add_vline(
+            x=feasible[0][0],
+            line_dash="dot",
+            line_color="green",
+            annotation_text=f"Min Optimal: {feasible[0][0]:.2f} g/L",
+        )
+    st.plotly_chart(fig_dose, width="stretch")
 
 with tab2:
-    st.subheader(f"Model Benchmarking for {selected_dye.title()}")
-    rows = [
+    st.subheader(f"Algorithm Benchmarks for {selected_dye.title()}")
+    bench_rows = [
         {
             "Model": k,
-            "CV R² (Train 5-Fold)": round(v["cv_r2"], 3),
+            "CV R² (5-Fold Train)": round(v["cv_r2"], 3),
             "Test R² (Held-out)": round(v["test_r2"], 3),
             "Test RMSE (%)": round(v["test_rmse"], 2),
             "Test MAE (%)": round(v["test_mae"], 2),
-            "Status": "🏆 Active Best" if k == M["best"] else ""
+            "Status": "🏆 Active Best" if k == M["best"] else "",
         }
         for k, v in M["models"].items()
     ]
-    st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
-    st.caption(f"Trained on {M['n_train']} split rows, evaluated on {M['n_test']} held-out test rows. Best model chosen by cross-validated R².")
-    
-    for w in M.get("warnings", []):
-        st.warning(f"⚠️ {w}")
+    bench_df = pd.DataFrame(bench_rows)
+    st.dataframe(bench_df, hide_index=True, width="stretch")
+    st.caption(
+        f"Trained on {M['n_train']} split rows and evaluated on {M['n_test']} held-out test rows "
+        f"(total clean rows: {M['n_rows']}). Best model chosen by 5-fold CV R²."
+    )
+
+    chart_df = bench_df.melt(
+        id_vars="Model",
+        value_vars=["CV R² (5-Fold Train)", "Test R² (Held-out)"],
+        var_name="Metric",
+        value_name="R² Score",
+    )
+    fig_bench = px.bar(
+        chart_df,
+        x="Model",
+        y="R² Score",
+        color="Metric",
+        barmode="group",
+        range_y=[0, 1.05],
+        title=f"Cross-Validation vs. Held-Out Test R² ({selected_dye.title()})",
+    )
+    st.plotly_chart(fig_bench, width="stretch")
+
+    for warn in M.get("warnings", []):
+        st.warning(f"⚠️ {warn}")
 
 with tab3:
     st.subheader(f"Feature Importance & Residual Analysis for {selected_dye.title()}")
     col_a, col_b = st.columns(2)
-    
-    imp_df = pd.DataFrame({
-        "Feature": [LABELS[f] for f in F],
-        "Permutation Importance (Drop in R²)": [M["importance"].get(f, 0.0) for f in F]
-    }).sort_values("Permutation Importance (Drop in R²)")
-    
+
+    imp_df = pd.DataFrame(
+        {
+            "Feature": [FEATURE_LABELS[f] for f in F],
+            "Permutation Importance (Drop in R²)": [M["importance"].get(f, 0.0) for f in F],
+        }
+    ).sort_values("Permutation Importance (Drop in R²)")
+
     fig_imp = px.bar(
         imp_df,
         x="Permutation Importance (Drop in R²)",
         y="Feature",
         orientation="h",
-        title="Feature Importance Ranking"
+        title="Permutation Feature Importance (Held-Out Test Set)",
     )
-    col_a.plotly_chart(fig_imp, use_container_width=True)
-    
+    col_a.plotly_chart(fig_imp, width="stretch")
+
     act = M["test_predictions"]["actual"]
     prd = M["test_predictions"]["predicted"]
     fig_res = go.Figure()
-    fig_res.add_trace(go.Scatter(x=act, y=prd, mode="markers", name="Test Data Points", marker=dict(size=9, color="#10b981")))
-    fig_res.add_trace(go.Scatter(x=[0, 100], y=[0, 100], mode="lines", name="1:1 Perfect Fit", line=dict(dash="dash", color="#ef4444")))
-    fig_res.update_layout(
-        title="Predicted vs. Actual Removal on Held-Out Test Set",
-        xaxis_title="Actual Removal (%)",
-        yaxis_title="Predicted Removal (%)"
+    fig_res.add_trace(
+        go.Scatter(
+            x=act,
+            y=prd,
+            mode="markers",
+            name="Held-out Test Points",
+            marker=dict(size=8, color="#10b981", opacity=0.85),
+        )
     )
-    col_b.plotly_chart(fig_res, use_container_width=True)
+    fig_res.add_trace(
+        go.Scatter(
+            x=[0, 100],
+            y=[0, 100],
+            mode="lines",
+            name="1:1 Perfect Fit",
+            line=dict(dash="dash", color="#ef4444"),
+        )
+    )
+    fig_res.update_layout(
+        title="Predicted vs. Actual Removal Efficiency",
+        xaxis_title="Actual Removal (%)",
+        yaxis_title="Predicted Removal (%)",
+    )
+    col_b.plotly_chart(fig_res, width="stretch")
+
+    st.divider()
+    st.subheader("Interactive pH Sensitivity Curve (Current Conditions)")
+    lo_ph, hi_ph = M["ranges"]["pH"]
+    ph_grid = np.linspace(lo_ph, hi_ph, 120)
+    ph_preds = [predict_removal(model, F, {**vals, "pH": float(ph_v)}) for ph_v in ph_grid]
+    fig_ph = px.line(
+        x=ph_grid,
+        y=ph_preds,
+        labels={"x": FEATURE_LABELS["pH"], "y": "Predicted Removal (%)"},
+        title=f"Effect of Solution pH on {selected_dye.title()} Removal",
+    )
+    fig_ph.add_vline(
+        x=vals["pH"],
+        line_dash="dot",
+        line_color="orange",
+        annotation_text=f"Selected pH: {vals['pH']:.2f}",
+    )
+    st.plotly_chart(fig_ph, width="stretch")
 
 with tab4:
-    st.subheader("About EcoDyePredict & Provenance")
-    st.markdown(f"""
-**Core Goal:** EcoDyePredict allows environmental researchers and wastewater engineers to simulate the adsorption efficiency of **pumpkin seed husk (PSH)** (`Cucurbita pepo`) without requiring costly, time-consuming wet lab trials.
+    st.subheader("About EcoDyePredict & Final Dataset Summary")
+    st.markdown(
+        f"""
+**Core Goal:** EcoDyePredict predicts the dye removal efficiency (%) of **pumpkin seed husk (PSH)** (`Cucurbita pepo`)
+under varying wastewater treatment conditions using supervised machine learning.
 
-### Active Dye Summary: **{selected_dye.title()}**
+### Active Dye Profile: **{selected_dye.title()}**
 * **Dye Class:** {dye_meta['class']}
-* **Optimal pH:** {dye_meta['optimal_pH']}
-* **Physical Mechanism:** {dye_meta['mechanism']}
-* **Key Paper Citations:**
-""")
-    for p in dye_meta['papers']:
-        st.markdown(f"- *{p}*")
+* **Optimal pH Window:** {dye_meta['optimal_pH']}
+* **Adsorption Mechanism:** {dye_meta['mechanism']}
+* **Observed Behavior:** {dye_meta['notes']}
 
-    st.markdown(f"""
-### Dataset Statistics:
-* **Total Clean Rows for this Dye:** {M['n_rows']}
-* **Trained Models:** Linear Regression, Decision Tree Regressor, Random Forest Regressor
-* **Validation Strategy:** 80/20 train/test split with cross-validation restricted strictly to training folds.
-""")
-    
-    dataset_file = ROOT / "data" / "processed" / f"dataset_{dye_slug}.csv"
+### Modeling & Validation Methodology
+* **Dataset Rows (this dye):** {M['n_rows']} clean rows ({M['n_train']} train / {M['n_test']} test)
+* **Candidate Algorithms:** {", ".join(M['models'].keys())}
+* **Validation Strategy:** Strict 80/20 train/test split with 5-fold GridSearchCV restricted to training folds.
+"""
+    )
+
+    dataset_file = PROCESSED_DIR / f"dataset_{dye_slug}.csv"
     if dataset_file.exists():
-        st.subheader("Provenance & Sources")
         d = pd.read_csv(dataset_file)
-        st.dataframe(d["source_doi"].value_counts().rename_axis("Source Identifier / DOI").reset_index(name="Rows"), hide_index=True)
+        st.subheader(f"Feature Statistics & Data Preview ({selected_dye.title()})")
+        st.dataframe(d[F + ["removal_pct"]].describe().round(2), width="stretch")
+
+        with st.expander("View Clean Dataset Rows", expanded=False):
+            st.dataframe(d.head(50), hide_index=True, width="stretch")
+
+        st.download_button(
+            label=f"⬇️ Download Clean {selected_dye.title()} Dataset (CSV)",
+            data=d.to_csv(index=False).encode("utf-8"),
+            file_name=f"dataset_{dye_slug}.csv",
+            mime="text/csv",
+        )

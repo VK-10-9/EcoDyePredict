@@ -1,44 +1,32 @@
 {
-  "erythrosine b": {
-    "slug": "erythrosine_b",
-    "rows": 101,
-    "best_model": "XGBoost",
-    "test_r2": 0.8838427975141142,
-    "models_dir": "D:\\EcoDyePredict\\models\\erythrosine_b"
-  },
   "methylene blue": {
     "slug": "methylene_blue",
-    "rows": 100,
-    "best_model": "Decision Tree",
-    "test_r2": 0.6634707712010057,
-    "models_dir": "D:\\EcoDyePredict\\models\\methylene_blue"
-  },
-  "basic violet 10": {
-    "slug": "basic_violet_10",
-    "rows": 81,
+    "rows": 334,
     "best_model": "XGBoost",
-    "test_r2": 0.7122059940957894,
-    "models_dir": "D:\\EcoDyePredict\\models\\basic_violet_10"
+    "cv_r2": 0.9398701295214966,
+    "test_r2": 0.9662527935789791,
+    "test_rmse": 3.1418332928345936,
+    "test_mae": 2.590659223243372,
+    "models_dir": "models/methylene_blue"
   },
-  "basic red 46": {
-    "slug": "basic_red_46",
-    "rows": 79,
+  "crystal violet": {
+    "slug": "crystal_violet",
+    "rows": 336,
     "best_model": "XGBoost",
-    "test_r2": 0.7954297471050641,
-    "models_dir": "D:\\EcoDyePredict\\models\\basic_red_46"
+    "cv_r2": 0.9350835347403844,
+    "test_r2": 0.9543989808433682,
+    "test_rmse": 3.320798399317082,
+    "test_mae": 2.6571843046300554,
+    "models_dir": "models/crystal_violet"
   },
-  "reactive black 5": {
-    "slug": "reactive_black_5",
-    "rows": 69,
+  "congo red": {
+    "slug": "congo_red",
+    "rows": 330,
     "best_model": "XGBoost",
-    "test_r2": 0.7896436437899859,
-    "models_dir": "D:\\EcoDyePredict\\models\\reactive_black_5"
-  },
-  "reactive yellow 84": {
-    "slug": "reactive_yellow_84",
-    "rows": 64,
-    "best_model": "XGBoost",
-    "test_r2": 0.8620876891468361,
-    "models_dir": "D:\\EcoDyePredict\\models\\reactive_yellow_84"
+    "cv_r2": 0.9510757836114813,
+    "test_r2": 0.9324943865194638,
+    "test_rmse": 4.16963899125611,
+    "test_mae": 3.242942390441895,
+    "models_dir": "models/congo_red"
   }
 }

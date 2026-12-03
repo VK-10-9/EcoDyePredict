@@ -1,95 +1,99 @@
 """
-Preprocess and train models for every dye found in data/raw/*.csv
-Saves individual model bundles in models/<dye_slug>/,
-and sets the default dye in models/ (root).
+Preprocess and train models for every dye in the final EcoDyePredict dataset.
+
+Generates:
+  - data/processed/dataset.csv (all cleaned rows)
+  - data/processed/dataset_<dye_slug>.csv + summary JSON
+  - models/<dye_slug>/best_model.joblib + metrics.json
+  - models/dye_registry.json
+  - models/best_model.joblib + models/metrics.json (default active dye)
 """
-import json, pathlib, subprocess, sys
-import pandas as pd
+import argparse
+import json
+import pathlib
+import shutil
+import sys
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-RAW_DIR = ROOT / "data" / "raw"
-MODELS_DIR = ROOT / "models"
-MODELS_DIR.mkdir(parents=True, exist_ok=True)
+if __package__ is None:
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
-# Find all dyes
-csvs = [f for f in sorted(RAW_DIR.glob("*.csv")) if not f.name.upper().startswith("TEMPLATE")]
-dfs = [pd.read_csv(f) for f in csvs]
-all_df = pd.concat(dfs, ignore_index=True)
-all_df["dye"] = all_df["dye"].astype(str).str.strip().str.lower()
-dyes = all_df["dye"].value_counts().index.tolist()
+from src.config import DATA_FILE, EXPORT_COLUMNS, MODELS_DIR, PRIMARY_DYE, PROCESSED_DIR
+from src.preprocess import build_processed_dataset, clean_dataset, load_source_data
+from src.train import train_and_evaluate
 
-print(f"Discovered {len(dyes)} dyes in data/raw: {dyes}")
 
-registry = {}
+def train_all(
+    input_path: pathlib.Path = DATA_FILE,
+    processed_dir: pathlib.Path = PROCESSED_DIR,
+    models_dir: pathlib.Path = MODELS_DIR,
+) -> dict:
+    """Run full preprocessing and model training for all dyes found in input_path."""
+    processed_dir = pathlib.Path(processed_dir)
+    models_dir = pathlib.Path(models_dir)
+    processed_dir.mkdir(parents=True, exist_ok=True)
+    models_dir.mkdir(parents=True, exist_ok=True)
 
-for dye in dyes:
-    slug = dye.replace(" ", "_")
-    dye_proc = ROOT / "data" / "processed" / f"dataset_{slug}.csv"
-    dye_models = MODELS_DIR / slug
-    dye_models.mkdir(parents=True, exist_ok=True)
-    
-    print(f"\n==========================================")
-    print(f"Processing & Training for Dye: {dye.upper()}")
-    print(f"==========================================")
-    
-    # 1. Preprocess for this dye
-    cmd_prep = [
-        sys.executable, str(ROOT / "src" / "preprocess.py"),
-        "--dye", dye,
-        "--out", str(dye_proc)
-    ]
-    res_prep = subprocess.run(cmd_prep, capture_output=True, text=True)
-    print(res_prep.stdout)
-    if res_prep.returncode != 0:
-        print(f"Preprocessing warning/skip for {dye}:", res_prep.stderr)
-        continue
-        
-    # Check rows
-    n_rows = len(pd.read_csv(dye_proc))
-    print(f"Clean rows for {dye}: {n_rows}")
-    
-    # 2. Train for this dye
-    cmd_train = [
-        sys.executable, str(ROOT / "src" / "train.py"),
-        "--data", str(dye_proc),
-        "--out", str(dye_models)
-    ]
-    res_train = subprocess.run(cmd_train, capture_output=True, text=True)
-    print(res_train.stdout)
-    if res_train.returncode != 0:
-        print(f"Training failed for {dye}:", res_train.stderr)
-        continue
-        
-    metrics_path = dye_models / "metrics.json"
-    if metrics_path.exists():
-        met = json.loads(metrics_path.read_text())
-        best_m = met.get("best", "Unknown")
-        test_r2 = met["models"][best_m]["test_r2"]
+    raw_df = load_source_data(input_path)
+    cleaned_df, full_log = clean_dataset(raw_df)
+    cleaned_df[EXPORT_COLUMNS].to_csv(processed_dir / "dataset.csv", index=False)
+    (processed_dir / "dataset_summary.json").write_text(json.dumps(full_log, indent=2))
+
+    dyes = cleaned_df["dye"].value_counts().index.tolist()
+    print(f"Discovered {len(dyes)} dyes in {input_path.name}: {dyes}")
+
+    registry = {}
+    for dye in dyes:
+        slug = dye.replace(" ", "_")
+        dye_proc = processed_dir / f"dataset_{slug}.csv"
+        dye_models = models_dir / slug
+
+        print(f"\n==========================================")
+        print(f"Processing & Training: {dye.upper()}")
+        print(f"==========================================")
+
+        df_dye, _ = build_processed_dataset(input_path=input_path, out_path=dye_proc, dye=dye)
+        metrics = train_and_evaluate(data_path=dye_proc, out_dir=dye_models)
+        best_name = metrics["best"]
+
         registry[dye] = {
             "slug": slug,
-            "rows": n_rows,
-            "best_model": best_m,
-            "test_r2": test_r2,
-            "models_dir": str(dye_models)
+            "rows": int(len(df_dye)),
+            "best_model": best_name,
+            "cv_r2": float(metrics["models"][best_name]["cv_r2"]),
+            "test_r2": float(metrics["models"][best_name]["test_r2"]),
+            "test_rmse": float(metrics["models"][best_name]["test_rmse"]),
+            "test_mae": float(metrics["models"][best_name]["test_mae"]),
+            "models_dir": f"models/{slug}",
         }
 
-# Save registry of all trained dyes
-(MODELS_DIR / "dye_registry.json").write_text(json.dumps(registry, indent=2))
-print("\n==========================================")
-print("DYE REGISTRY COMPLETE:")
-print(json.dumps(registry, indent=2))
+    # Order registry with primary dye first if present
+    if PRIMARY_DYE in registry:
+        ordered = {PRIMARY_DYE: registry[PRIMARY_DYE]}
+        for k, v in registry.items():
+            if k != PRIMARY_DYE:
+                ordered[k] = v
+        registry = ordered
 
-# Also ensure default models/best_model.joblib and metrics.json are linked to the primary dye
-if "methylene blue" in registry:
-    primary = "methylene blue"
-elif registry:
-    primary = list(registry.keys())[0]
-else:
-    primary = None
+    (models_dir / "dye_registry.json").write_text(json.dumps(registry, indent=2))
 
-if primary:
-    import shutil
-    prim_slug = registry[primary]["slug"]
-    shutil.copy(MODELS_DIR / prim_slug / "best_model.joblib", MODELS_DIR / "best_model.joblib")
-    shutil.copy(MODELS_DIR / prim_slug / "metrics.json", MODELS_DIR / "metrics.json")
-    print(f"\nDefault active model set to: {primary} ({prim_slug})")
+    primary = PRIMARY_DYE if PRIMARY_DYE in registry else (next(iter(registry), None))
+    if primary:
+        prim_slug = registry[primary]["slug"]
+        shutil.copy(models_dir / prim_slug / "best_model.joblib", models_dir / "best_model.joblib")
+        shutil.copy(models_dir / prim_slug / "metrics.json", models_dir / "metrics.json")
+        print(f"\nDefault active dye set to: {primary} ({prim_slug})")
+
+    print("\nDYE REGISTRY COMPLETE:")
+    print(json.dumps(registry, indent=2))
+    return registry
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Preprocess and train models for all dyes.")
+    ap.add_argument("--input", default=str(DATA_FILE), help="Path to source CSV dataset")
+    args = ap.parse_args()
+    train_all(input_path=pathlib.Path(args.input))
+
+
+if __name__ == "__main__":
+    main()

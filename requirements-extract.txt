@@ -1,5 +1,0 @@
-# Optional dependencies for scientific paper extraction (src/extract_rag.py)
-pymupdf
-sentence-transformers
-google-generativeai
-openpyxl
