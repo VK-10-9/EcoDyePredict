@@ -18,6 +18,7 @@ if __package__ is None:
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
 from src.config import DATA_FILE, EXPORT_COLUMNS, MODELS_DIR, PRIMARY_DYE, PROCESSED_DIR
+from src.export_web import export_web_bundle
 from src.preprocess import build_processed_dataset, clean_dataset, load_source_data
 from src.train import train_and_evaluate
 
@@ -85,6 +86,7 @@ def train_all(
 
     print("\nDYE REGISTRY COMPLETE:")
     print(json.dumps(registry, indent=2))
+    export_web_bundle(models_dir=models_dir, processed_dir=processed_dir)
     return registry
 
 

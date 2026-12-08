@@ -84,10 +84,16 @@ pytest -v
 ```text
 EcoDyePredict/
 ├── app.py                                   # Streamlit web application
+├── vercel.json                              # Vercel static web deployment config
 ├── requirements.txt                         # Python dependencies
 ├── setup.bat                                # Windows environment setup
 ├── 1_train_models.bat                       # Windows pipeline & training runner
 ├── 2_run_app.bat                            # Windows Streamlit launcher
+├── public/                                  # Static web frontend for Vercel
+│   ├── index.html                           # Interactive 4-tab web dashboard
+│   ├── styles.css                           # Dashboard styles
+│   ├── app.js                               # Client-side XGBoost & Plotly charts
+│   └── data/models_bundle.json              # Exported trees, metrics & dataset
 ├── data/
 │   ├── EcoDyePredict_synthetic_dataset.csv  # Final 1,000-row dataset
 │   └── processed/                           # Cleaned per-dye splits & summaries
@@ -100,6 +106,7 @@ EcoDyePredict/
 │   └── EcoDyePredict_Analysis.ipynb         # EDA, parity plots & dosage curves
 ├── src/
 │   ├── config.py                            # Shared paths, schemas & dye metadata
+│   ├── export_web.py                        # Exports trained models to public/data/
 │   ├── preprocess.py                        # Validation, normalization & splitting
 │   ├── train.py                             # 5-fold CV training & evaluation
 │   └── train_all_dyes.py                    # Multi-dye training orchestrator

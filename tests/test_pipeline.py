@@ -5,10 +5,12 @@ import pathlib
 import py_compile
 
 import joblib
+import numpy as np
 import pandas as pd
 import pytest
 
-from src.config import DATA_FILE, DYE_INFO, FEATURES, MODELS_DIR, PROCESSED_DIR, TARGET
+from src.config import DATA_FILE, DYE_INFO, FEATURES, MODELS_DIR, PROCESSED_DIR, ROOT, TARGET
+from src.export_web import PUBLIC_DATA_DIR, evaluate_exported_model
 from src.preprocess import build_processed_dataset, clean_dataset, load_source_data
 from src.train import train_and_evaluate
 
@@ -85,5 +87,30 @@ def test_saved_models_and_registry():
 
 
 def test_app_syntax_compiles():
-    app_path = pathlib.Path(__file__).resolve().parent.parent / "app.py"
+    app_path = ROOT / "app.py"
     py_compile.compile(str(app_path), doraise=True)
+
+
+def test_web_bundle_parity_and_vercel_files():
+    assert (ROOT / "vercel.json").exists()
+    assert (ROOT / "public" / "index.html").exists()
+    assert (ROOT / "public" / "app.js").exists()
+    assert (ROOT / "public" / "styles.css").exists()
+
+    bundle_path = PUBLIC_DATA_DIR / "models_bundle.json"
+    assert bundle_path.exists(), "Run python src/export_web.py to build models_bundle.json"
+    bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
+
+    assert set(bundle["dyes"].keys()) == {"methylene blue", "crystal violet", "congo red"}
+
+    for dye, entry in bundle["dyes"].items():
+        slug = entry["slug"]
+        model = joblib.load(MODELS_DIR / slug / "best_model.joblib")
+        df = pd.read_csv(PROCESSED_DIR / f"dataset_{slug}.csv")
+        X = df[FEATURES]
+
+        joblib_preds = np.clip(model.predict(X), 0.0, 100.0)
+        exported_preds = evaluate_exported_model(entry["model"], X.to_numpy())
+        max_diff = float(np.max(np.abs(joblib_preds - exported_preds)))
+        assert max_diff < 1e-3, f"Exported web model mismatch for {dye}: max_diff={max_diff}"
+

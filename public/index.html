@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EcoDyePredict · Pumpkin Seed Husk Adsorption ML</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">🌱</span>
+        <div>
+          <h1>EcoDyePredict</h1>
+          <p class="subtitle">Pumpkin Seed Husk ML</p>
+        </div>
+      </div>
+
+      <div class="sidebar-section">
+        <label for="dye-select" class="field-label">🧪 Dye &amp; Model Selection</label>
+        <select id="dye-select" class="select-input"></select>
+      </div>
+
+      <div class="info-card" id="dye-info-card">
+        <div class="info-row">
+          <span class="info-key">Dye Class</span>
+          <span id="meta-class" class="info-val">—</span>
+        </div>
+        <div class="info-row">
+          <span class="info-key">Optimal pH</span>
+          <span id="meta-ph" class="info-val">—</span>
+        </div>
+      </div>
+
+      <div class="kpi-card">
+        <span class="kpi-label">Active Model Performance</span>
+        <div id="kpi-r2" class="kpi-value">R² = —</div>
+        <div id="kpi-sub" class="kpi-sub">—</div>
+      </div>
+
+      <div class="sidebar-actions">
+        <button id="btn-midpoint" class="btn btn-secondary" type="button">Reset to Midpoint</button>
+        <button id="btn-optimal" class="btn btn-primary" type="button">Load High-Removal Preset</button>
+      </div>
+
+      <footer class="sidebar-footer">
+        <p>Powered by XGBoost &amp; Scikit-Learn</p>
+        <p class="muted">1,000-row curated dataset · Zero server latency</p>
+      </footer>
+    </aside>
+
+    <main class="main">
+      <header class="page-header">
+        <div>
+          <h2>Wastewater Dye Removal Predictor</h2>
+          <p id="header-caption" class="header-caption">
+            Loading trained models...
+          </p>
+        </div>
+        <div class="badge-group">
+          <span id="badge-dye" class="badge badge-green">Methylene Blue</span>
+          <span id="badge-algo" class="badge badge-slate">XGBoost</span>
+        </div>
+      </header>
+
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="tab-predict" role="tab" aria-selected="true">🎯 Predict &amp; Optimize</button>
+        <button class="tab" data-tab="tab-compare" role="tab" aria-selected="false">📊 Model Comparison</button>
+        <button class="tab" data-tab="tab-insights" role="tab" aria-selected="false">🔍 Scientific Insights</button>
+        <button class="tab" data-tab="tab-about" role="tab" aria-selected="false">📖 Dataset &amp; Methodology</button>
+      </nav>
+
+      <div id="loading-banner" class="banner banner-info">Loading EcoDyePredict model bundle...</div>
+      <div id="error-banner" class="banner banner-error hidden"></div>
+
+      <!-- Tab 1: Predict & Optimize -->
+      <section id="tab-predict" class="tab-panel active">
+        <div class="card">
+          <div class="card-header">
+            <h3 id="predict-title">Screen Adsorption Conditions</h3>
+            <p id="mechanism-text" class="mechanism-text"></p>
+            <p class="hint">Slider bounds match the experimental domain observed in the final dataset.</p>
+          </div>
+          <div id="sliders-grid" class="sliders-grid"></div>
+
+          <div class="prediction-result">
+            <div class="pred-metric">
+              <span class="pred-label">Predicted Removal Efficiency</span>
+              <span id="pred-value" class="pred-number">— %</span>
+            </div>
+            <div class="gauge-wrap">
+              <div class="gauge-header">
+                <span>Removal Efficiency Gauge</span>
+                <span id="gauge-tag" class="gauge-tag">—</span>
+              </div>
+              <div class="progress-track">
+                <div id="pred-bar" class="progress-fill" style="width: 0%;"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Lowest PSH Dosage Reaching Target Removal</h3>
+          <div class="optimizer-row">
+            <div class="target-control">
+              <div class="slider-top">
+                <label for="target-slider">Target Removal (%)</label>
+                <span id="target-val" class="val-pill">70%</span>
+              </div>
+              <input id="target-slider" type="range" min="10" max="95" step="1" value="70" />
+            </div>
+            <div id="optimizer-status" class="status-box status-ok">—</div>
+          </div>
+          <div id="chart-dosage" class="chart-box"></div>
+        </div>
+      </section>
+
+      <!-- Tab 2: Model Comparison -->
+      <section id="tab-compare" class="tab-panel">
+        <div class="card">
+          <h3 id="compare-title">Algorithm Benchmarks</h3>
+          <div class="table-wrap">
+            <table id="bench-table" class="data-table">
+              <thead>
+                <tr>
+                  <th>Model</th>
+                  <th>CV R² (5-Fold Train)</th>
+                  <th>Test R² (Held-out)</th>
+                  <th>Test RMSE (%)</th>
+                  <th>Test MAE (%)</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p id="split-caption" class="hint"></p>
+          <div id="chart-bench" class="chart-box"></div>
+        </div>
+      </section>
+
+      <!-- Tab 3: Scientific Insights -->
+      <section id="tab-insights" class="tab-panel">
+        <div class="two-col">
+          <div class="card">
+            <h3>Permutation Feature Importance</h3>
+            <div id="chart-importance" class="chart-box"></div>
+          </div>
+          <div class="card">
+            <h3>Predicted vs. Actual (Held-Out Test Set)</h3>
+            <div id="chart-parity" class="chart-box"></div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Interactive pH Sensitivity Curve (Current Conditions)</h3>
+          <div id="chart-ph" class="chart-box"></div>
+        </div>
+      </section>
+
+      <!-- Tab 4: Dataset & Methodology -->
+      <section id="tab-about" class="tab-panel">
+        <div class="card">
+          <h3>About EcoDyePredict &amp; Active Dye Profile</h3>
+          <p>
+            <strong>Core Goal:</strong> EcoDyePredict predicts the dye removal efficiency (%) of
+            <strong>pumpkin seed husk (PSH)</strong> (<em>Cucurbita pepo</em>) under varying wastewater
+            treatment conditions using supervised machine learning.
+          </p>
+          <ul id="profile-list" class="profile-list"></ul>
+        </div>
+
+        <div class="card">
+          <div class="card-flex-header">
+            <h3 id="stats-title">Feature Statistics</h3>
+            <button id="btn-download-csv" class="btn btn-primary" type="button">⬇️ Download Clean CSV</button>
+          </div>
+          <div class="table-wrap">
+            <table id="stats-table" class="data-table">
+              <thead>
+                <tr>
+                  <th>Statistic</th>
+                  <th>pH</th>
+                  <th>PSH Dosage (g/L)</th>
+                  <th>Initial Conc. (mg/L)</th>
+                  <th>Contact Time (min)</th>
+                  <th>Temperature (°C)</th>
+                  <th>Removal (%)</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Clean Dataset Preview (First 50 Rows)</h3>
+          <div class="table-wrap scrollable-table">
+            <table id="preview-table" class="data-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>pH</th>
+                  <th>Dosage (g/L)</th>
+                  <th>Conc. (mg/L)</th>
+                  <th>Time (min)</th>
+                  <th>Temp (°C)</th>
+                  <th>Removal (%)</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
